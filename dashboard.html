@@ -2,6 +2,7 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
+<script src="auth-gate.js" data-roles="manager,admin"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>業務銷售儀表板</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -1094,46 +1095,7 @@ async function syncQuotaToSupabase(quotaData){
   }
 }
 
-async function upSales(inp){
-  var files=Array.from(inp.files);if(!files.length)return;
-  var map=SALES_MAP||lsGet(K.sa)||{},meta=lsGet(K.sm)||{};
-  for(var fi=0;fi<files.length;fi++){
-    var file=files[fi];showL('讀取 '+file.name+' ...');
-    var parsed=await new Promise(function(res){var f=file,fr=new FileReader();fr.onload=function(e){var wb=XLSX.read(e.target.result,{type:'binary',raw:false});var sn=wb.SheetNames.find(function(n){return n.includes('銷售')||n==='銷售';});log('銷售工作表: '+sn);if(!sn){log('⚠ 找不到銷售工作表');res([]);return;}res(parseSalesWS(wb.Sheets[sn]));};fr.readAsBinaryString(f);});
-    var fn=0,fu=0;parsed.forEach(function(r){if(map[r.id])fu++;else fn++;map[r.id]=r;});
-    meta[file.name]={rows:parsed.length,date:new Date().toLocaleDateString('zh-TW')};
-    log('✅ '+file.name+': 新增'+fn+'筆，更新'+fu+'筆');
-    // ── 寫入 Supabase ──
-    try {
-      var sbRows=parsed.map(function(r){
-        return{id:r.id,order_type:r.t,year:r.y,month:r.mo,day:r.day,
-          sales_rep:r.pe,amount:r.amt,series:r.se,category:r.ca,
-          quota_category:r.quotaCa,material:r.ma,raw_material:r.rawMa,
-          channel:r.ch,raw_channel:r.rawCh,region:r.reg,
-          material_group:r.maGroup,quantity:r.qty,
-          customer_name:r.custName||null,
-          order_date:r.y+'-'+(r.mo<10?'0':'')+r.mo+'-'+(r.day<10?'0':'')+r.day};
-      });
-      var CHUNK=200,done=0,errors=0,total=sbRows.length;
-      for(var ci=0;ci<total;ci+=CHUNK){
-        var batch=sbRows.slice(ci,ci+CHUNK);
-        showL('上傳至雲端... '+done+'/'+total);
-        var resp=await fetch(_SB_URL+'/rest/v1/sales_order',{
-          method:'POST',
-          headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,
-            'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'},
-          body:JSON.stringify(batch)
-        });
-        if(!resp.ok){var err=await resp.text();errors+=batch.length;log('⚠ 批次'+ci+': '+err.slice(0,120));}
-        else done+=batch.length;
-      }
-      if(errors===0){log('✅ Supabase 上傳完成：'+done+' 筆');localStorage.removeItem('sd_sb_date');}
-      else log('⚠ Supabase 部分失敗：成功'+done+'，失敗'+errors);
-    }catch(e){log('❌ Supabase 上傳失敗：'+e.message);}
-  }
-  lsSet(K.sa,map);lsSet(K.sm,meta);hideL();log('📊 合計 '+Object.keys(map).length.toLocaleString()+' 筆');updateMgrUI();inp.value='';
-  if(document.getElementById('app').style.display!=='none'){rows=Object.values(SALES_MAP||lsGet(K.sa)||{});buildFilters(rows.filter(function(r){return r.t==='出貨';}));renderAll();}
-}
+// 舊的「上傳銷售資料到 Supabase」功能已移除：銷售資料一律從 拜訪通 管理者後台 → 上傳SE11 匯入（有日期區間先刪後寫與筆數驗證）。
 
 // ── Dashboard open ────────────────────────────────
 function openDash(){
