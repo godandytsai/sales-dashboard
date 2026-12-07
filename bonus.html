@@ -232,6 +232,12 @@ var NET_RATES={
   '貓砂|胖虎|寵物用品':0.0075,'周邊商品|胖虎|寵物用品':0.0075,
 };
 var NET_LOW=0.0025;
+// 達成率乘數超過 1.00 的加碼（最高 1.10）只給自有品牌；其他品項乘數最高 1.00
+function netItemMult(lbl,mult){return NET_TARGET_SE[lbl.split(' > ')[0]]?mult:Math.min(mult,1);}
+
+// 賢德（賢德醫院、賢德醫院附設護理之家）業績扣 3%：陳列費回扣給客戶
+var DISPLAY_REBATE=[{match:'賢德',rate:0.03}];
+function rebateRate(cn){cn=cn||'';for(var i=0;i<DISPLAY_REBATE.length;i++){if(cn.indexOf(DISPLAY_REBATE[i].match)>=0) return DISPLAY_REBATE[i].rate;}return 0;}
 var NET_SE_REMAP_KEYS={'非經銷成褲':1,'非經銷嬰褲':1,'平行輸入其他':1,'永豐餘':1,'其他':1};
 
 // ── HELPERS ──────────────────────────────────────────────────────
@@ -292,7 +298,7 @@ async function loadData(){
     var allRows=[];
     var page=0, pageSize=1000, done=false;
     while(!done){
-      var url=SUPABASE_URL+'/rest/v1/sales_order?select=id,order_type,year,month,day,sales_rep,region,channel,raw_channel,series,category,material,raw_material,amount&order=id&limit='+pageSize+'&offset='+(page*pageSize);
+      var url=SUPABASE_URL+'/rest/v1/sales_order?select=id,order_type,year,month,day,customer_name,sales_rep,region,channel,raw_channel,series,category,material,raw_material,amount&order=id&limit='+pageSize+'&offset='+(page*pageSize);
       var resp=await fetch(url,{
         headers:{'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY}
       });
@@ -306,7 +312,10 @@ async function loadData(){
 
     // 轉換成 bonus.html 需要的格式
     SALES=allRows.map(function(r){
+      var amt=+r.amount||0, rb=rebateRate(r.customer_name);
       return {
+        cn: r.customer_name,
+        rebate: amt*rb,
         t: r.order_type,
         y: r.year,
         mo: r.month,
@@ -319,7 +328,7 @@ async function loadData(){
         ca: r.category,
         ma: r.material,
         rawMa: r.raw_material,
-        amt: r.amount||0,
+        amt: amt*(1-rb),          // 已扣陳列回扣
       };
     });
 
@@ -386,11 +395,12 @@ function renderPhy(){
   });
 
   // Build sales
-  var S={};
+  var S={}, rebateSum=0;
   SALES.forEach(function(r){
     if(r.pe!==pe) return;
     if(months.indexOf(r.mo)<0) return;
     if(r.t!=='出貨'&&r.t!=='出退') return;
+    if(r.rebate) rebateSum+=(r.t==='出貨'?1:-1)*Math.abs(r.rebate);
     var key=phyGetKey(r.ca||'',r.rawMa||r.ma||'',r.se||'');
     var chg=phyGetCh(r,pe);
     if(!S[key]) S[key]={};
@@ -460,7 +470,7 @@ function renderPhy(){
     '<div class="card"><div class="card-label">總達成率</div><div class="card-val '+achCls+'">'+fmtPct(achieve_total)+'</div></div>'+
     '<div class="card"><div class="card-label">季獎金合計</div><div class="card-val green">'+fmt(total_bonus)+'</div></div>';
 
-  $('phy-note').textContent=(pe==='張宏榜'&&q===1?'張宏榜 2/1 到職，Q1 配額與業績均採 2-3 月。':'')+' * 標記品項需達成率 ≥ 79.95% 才計算獎金。'+(total_foregone>0?'（若取消門檻，未達標品項另可得 '+fmt(total_foregone)+'，僅供參考，未列入季獎金合計）':'');
+  $('phy-note').textContent=(pe==='張宏榜'&&q===1?'張宏榜 2/1 到職，Q1 配額與業績均採 2-3 月。':'')+' * 標記品項需達成率 ≥ 79.95% 才計算獎金。'+(total_foregone>0?'（若取消門檻，未達標品項另可得 '+fmt(total_foregone)+'，僅供參考，未列入季獎金合計）':'')+(rebateSum?' 賢德業績已扣 3% 陳列回扣（本季 '+fmt(rebateSum)+'），出貨、出退金額皆為扣除後。':'');
 
   // Table
   $('phy-thead').innerHTML='<tr><th>品項</th><th>配額</th><th>出貨金額</th><th>出退金額</th><th>超退×2</th><th>淨出貨金額</th><th>達成率</th><th>抽成%</th><th>獎金</th></tr>';
@@ -560,8 +570,13 @@ function renderNet(){
     });
     var achieve=quota>0?net_ach/quota:0;
     var mult=netGetMult(achieve);
+    var final=0;
+    Object.keys(by_lbl).forEach(function(lbl){
+      var v=by_lbl[lbl];
+      final+=(v.ship-v.ret)*(NET_RATES[v.key]||NET_LOW)*netItemMult(lbl,mult);
+    });
     results[p.pe]={quota:quota,net_ach:net_ach,achieve:achieve,mult:mult,
-      pre:pre_bonus,final:pre_bonus*mult,total_net:total_net,by_lbl:by_lbl};
+      pre:pre_bonus,final:final,total_net:total_net,by_lbl:by_lbl};
   });
 
   // Mgmt bonus
@@ -595,7 +610,7 @@ function renderNet(){
       '<div class="card"></div><div class="card"></div><div class="card"></div>'+
       '</div>');
 
-  $('net-note').textContent='達成率以自有品牌成褲＋嬰褲＋寵物用品加總計算（不計超退，不含索樣）';
+  $('net-note').textContent='達成率以自有品牌成褲＋嬰褲＋寵物用品加總計算（不計超退，不含索樣）。達成率超過 100% 的加碼（最高 1.10×）只算自有品牌，其他品項乘數最高 1.00×。';
 
   // Detail table - single person
   $('net-thead').innerHTML='<tr><th>品項</th><th>出貨金額</th><th>退貨金額</th><th>淨業績</th><th>抽成%</th><th>達成配額</th><th>達成業績</th><th>達成率</th><th>乘數</th><th>獎金</th></tr>';
@@ -604,11 +619,13 @@ function renderNet(){
     var v=r.by_lbl[lbl], net=v.ship-v.ret;
     if(v.ship===0&&v.ret===0) return;
     var rate=(NET_RATES[v.key]||NET_LOW)*100;
-    var rowBonus=net*((NET_RATES[v.key]||NET_LOW))*r.mult;
+    var im=netItemMult(lbl,r.mult);
+    var rowBonus=net*((NET_RATES[v.key]||NET_LOW))*im;
     tb+='<tr><td>'+lbl+'</td>'
       +'<td>'+fmt(v.ship)+'</td><td>'+fmt(v.ret)+'</td><td>'+fmt(net)+'</td>'
       +'<td>'+rate.toFixed(2)+'%</td>'
-      +'<td class="zero">—</td><td class="zero">—</td><td class="zero">—</td><td class="zero">—</td>'
+      +'<td class="zero">—</td><td class="zero">—</td><td class="zero">—</td>'
+      +'<td'+(im<r.mult?' title="非自有品牌，乘數最高 1.00" style="color:var(--tx3)"':'')+'>'+im.toFixed(2)+'×</td>'
       +'<td>'+(rowBonus>0?'<span class="bonus-amt">'+fmt(rowBonus)+'</span>':'<span class="zero">—</span>')+'</td></tr>';
   });
   // Compute ship/ret totals for network
